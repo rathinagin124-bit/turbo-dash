@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Turbo Dash</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#ff2d55">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Turbo Dash">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0f0f1a;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    touch-action: none;
+    overflow: hidden;
+  }
+  #gameWrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  h1 {
+    color: #fff;
+    font-size: 24px;
+    letter-spacing: 2px;
+    text-shadow: 0 0 12px #ff2d55;
+  }
+  canvas {
+    background: #2b2b35;
+    border-radius: 8px;
+    box-shadow: 0 0 40px rgba(255,45,85,0.3);
+    touch-action: none;
+  }
+  #hud {
+    position: absolute;
+    top: 50px;
+    left: 16px;
+    right: 16px;
+    color: #fff;
+    font-size: 14px;
+    font-weight: bold;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.6);
+    z-index: 2;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.75);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    border-radius: 8px;
+    text-align: center;
+    padding: 20px;
+  }
+  #overlay h2 { font-size: 26px; color: #ff2d55; }
+  #overlay p { font-size: 14px; opacity: 0.85; max-width: 300px; }
+  button {
+    background: #ff2d55;
+    color: #fff;
+    border: none;
+    padding: 10px 24px;
+    font-size: 16px;
+    font-weight: bold;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: transform 0.1s ease;
+  }
+  button:active { transform: scale(0.95); }
+  #controls-hint {
+    color: #888;
+    font-size: 12px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <h1>🏎️ TURBO DASH</h1>
+  <div style="position:relative;">
+    <div id="hud">Score: 0 &nbsp; Best: 0</div>
+    <canvas id="game" width="360" height="560"></canvas>
+    <div id="overlay">
+      <h2>TURBO DASH</h2>
+      <p>Dodge oncoming cars and survive as long as you can. Speed increases over time!</p>
+      <button id="startBtn">Start Game</button>
+    </div>
+  </div>
+  <div id="controls-hint">Arrow keys / A-D to steer, or drag on mobile</div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const hud = document.getElementById('hud');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+
+const LANES = 3;
+const laneWidth = W / LANES;
+const roadMarginX = 0;
+
+let best = 0;
+
+function laneCenter(i) { return roadMarginX + laneWidth * i + laneWidth / 2; }
+
+class Player {
+  constructor() {
+    this.w = 44;
+    this.h = 74;
+    this.lane = 1;
+    this.x = laneCenter(this.lane) - this.w / 2;
+    this.y = H - this.h - 24;
+    this.targetX = this.x;
+  }
+  update() {
+    this.targetX = laneCenter(this.lane) - this.w / 2;
+    this.x += (this.targetX - this.x) * 0.25;
+  }
+  draw() {
+    if (shieldActive) {
+      ctx.save();
+      ctx.strokeStyle = '#3ec6ff';
+      ctx.lineWidth = 4;
+      ctx.shadowColor = '#3ec6ff';
+      ctx.shadowBlur = 15;
+      roundRect(this.x - 6, this.y - 6, this.w + 12, this.h + 12, 14);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawCar(this.x, this.y, this.w, this.h, '#ff2d55', '#ffe066');
+  }
+  getBounds() {
+    return { x: this.x + 6, y: this.y + 4, w: this.w - 12, h: this.h - 8 };
+  }
+}
+
+class PowerUp {
+  constructor(speed) {
+    this.lane = Math.floor(Math.random() * LANES);
+    this.size = 30;
+    this.x = laneCenter(this.lane) - this.size / 2;
+    this.y = -this.size - 20;
+    this.speed = speed;
+    const types = ['coin', 'coin', 'coin', 'shield', 'slow'];
+    this.type = types[Math.floor(Math.random() * types.length)];
+  }
+  update() {
+    this.y += this.speed;
+  }
+  draw() {
+    ctx.save();
+    const cx = this.x + this.size / 2;
+    const cy = this.y + this.size / 2;
+    if (this.type === 'coin') {
+      ctx.fillStyle = '#ffd93d';
+      ctx.strokeStyle = '#c9960a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, this.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#c9960a';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('$', cx, cy + 1);
+    } else if (this.type === 'shield') {
+      ctx.fillStyle = '#3ec6ff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, this.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🛡', cx, cy + 1);
+    } else {
+      ctx.fillStyle = '#c792ea';
+      ctx.beginPath();
+      ctx.arc(cx, cy, this.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⏱', cx, cy + 1);
+    }
+    ctx.restore();
+  }
+  getBounds() {
+    return { x: this.x + 4, y: this.y + 4, w: this.size - 8, h: this.size - 8 };
+  }
+}
+
+class Enemy {
+  constructor(speed) {
+    this.lane = Math.floor(Math.random() * LANES);
+    this.w = 42;
+    this.h = 70;
+    this.x = laneCenter(this.lane) - this.w / 2;
+    this.y = -this.h - Math.random() * 100;
+    this.speed = speed;
+    const colors = ['#3ec6ff', '#7ee787', '#ffb454', '#c792ea', '#eee'];
+    this.color = colors[Math.floor(Math.random() * colors.length)];
+  }
+  update() {
+    this.y += this.speed;
+  }
+  draw() {
+    drawCar(this.x, this.y, this.w, this.h, this.color, '#222');
+  }
+  getBounds() {
+    return { x: this.x + 6, y: this.y + 4, w: this.w - 12, h: this.h - 8 };
+  }
+}
+
+function drawCar(x, y, w, h, bodyColor, windowColor) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(x + 3, y + 6, w, h);
+
+  ctx.fillStyle = bodyColor;
+  roundRect(x, y, w, h, 10);
+  ctx.fill();
+
+  ctx.fillStyle = windowColor;
+  roundRect(x + w * 0.15, y + h * 0.12, w * 0.7, h * 0.28, 4);
+  ctx.fill();
+  roundRect(x + w * 0.15, y + h * 0.55, w * 0.7, h * 0.28, 4);
+  ctx.fill();
+
+  ctx.fillStyle = '#111';
+  ctx.fillRect(x - 3, y + 8, 5, 14);
+  ctx.fillRect(x + w - 2, y + 8, 5, 14);
+  ctx.fillRect(x - 3, y + h - 22, 5, 14);
+  ctx.fillRect(x + w - 2, y + h - 22, 5, 14);
+  ctx.restore();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+let player, enemies, score, speed, spawnTimer, spawnInterval, running, roadOffset;
+let powerUps, powerUpTimer, powerUpInterval;
+let shieldActive, shieldTimer, slowActive, slowTimer, coins;
+
+function resetGame() {
+  player = new Player();
+  enemies = [];
+  powerUps = [];
+  score = 0;
+  coins = 0;
+  speed = 3.2;
+  spawnTimer = 0;
+  spawnInterval = 70;
+  powerUpTimer = 0;
+  powerUpInterval = 130;
+  shieldActive = false;
+  shieldTimer = 0;
+  slowActive = false;
+  slowTimer = 0;
+  roadOffset = 0;
+  running = true;
+}
+
+function drawRoad() {
+  ctx.fillStyle = '#3a3a45';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = '#555';
+  ctx.lineWidth = 4;
+  for (let i = 1; i < LANES; i++) {
+    ctx.beginPath();
+    ctx.setLineDash([20, 18]);
+    ctx.lineDashOffset = -roadOffset;
+    ctx.moveTo(i * laneWidth, 0);
+    ctx.lineTo(i * laneWidth, H);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#ffcc33';
+  for (let i = 0; i < 8; i++) {
+    let y = (i * 90 + roadOffset) % (H + 60) - 60;
+    ctx.fillRect(6, y, 5, 30);
+    ctx.fillRect(W - 11, y, 5, 30);
+  }
+}
+
+function intersects(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function loop() {
+  if (!running) return;
+
+  roadOffset += speed;
+  drawRoad();
+
+  player.update();
+  player.draw();
+
+  spawnTimer++;
+  if (spawnTimer >= spawnInterval) {
+    spawnTimer = 0;
+    enemies.push(new Enemy(speed));
+  }
+
+  powerUpTimer++;
+  if (powerUpTimer >= powerUpInterval) {
+    powerUpTimer = 0;
+    powerUps.push(new PowerUp(speed * 0.9));
+  }
+
+  const effectiveEnemySpeed = slowActive ? speed * 0.45 : speed;
+
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    e.speed = effectiveEnemySpeed;
+    e.update();
+    e.draw();
+    if (e.y > H) {
+      enemies.splice(i, 1);
+      score += 10;
+    } else if (intersects(player.getBounds(), e.getBounds())) {
+      if (shieldActive) {
+        enemies.splice(i, 1);
+        shieldActive = false;
+        shieldTimer = 0;
+      } else {
+        endGame();
+        return;
+      }
+    }
+  }
+
+  for (let i = powerUps.length - 1; i >= 0; i--) {
+    const p = powerUps[i];
+    p.update();
+    p.draw();
+    if (p.y > H) {
+      powerUps.splice(i, 1);
+    } else if (intersects(player.getBounds(), p.getBounds())) {
+      powerUps.splice(i, 1);
+      if (p.type === 'coin') {
+        coins += 1;
+        score += 25;
+      } else if (p.type === 'shield') {
+        shieldActive = true;
+        shieldTimer = 260;
+      } else if (p.type === 'slow') {
+        slowActive = true;
+        slowTimer = 220;
+      }
+    }
+  }
+
+  if (shieldActive) {
+    shieldTimer--;
+    if (shieldTimer <= 0) shieldActive = false;
+  }
+  if (slowActive) {
+    slowTimer--;
+    if (slowTimer <= 0) slowActive = false;
+  }
+
+  score += 0.15;
+  speed = Math.min(9, 3.2 + score / 220);
+  spawnInterval = Math.max(28, 70 - score / 12);
+
+  let statusText = '';
+  if (shieldActive) statusText += ' 🛡';
+  if (slowActive) statusText += ' ⏱';
+  hud.textContent = `Score: ${Math.floor(score)}   Coins: ${coins}   Best: ${Math.floor(best)}${statusText}`;
+  requestAnimationFrame(loop);
+}
+
+function endGame() {
+  running = false;
+  if (score > best) best = score;
+  hud.textContent = `Score: ${Math.floor(score)}   Coins: ${coins}   Best: ${Math.floor(best)}`;
+  overlay.innerHTML = `
+    <h2>CRASHED!</h2>
+    <p>Score: ${Math.floor(score)}<br>Coins collected: ${coins}<br>Best: ${Math.floor(best)}</p>
+    <button id="startBtn">Play Again</button>
+  `;
+  overlay.style.display = 'flex';
+  document.getElementById('startBtn').addEventListener('click', begin);
+}
+
+function begin() {
+  overlay.style.display = 'none';
+  resetGame();
+  requestAnimationFrame(loop);
+}
+
+startBtn.addEventListener('click', begin);
+
+document.addEventListener('keydown', (e) => {
+  if (!running) return;
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+    player.lane = Math.max(0, player.lane - 1);
+  } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+    player.lane = Math.min(LANES - 1, player.lane + 1);
+  }
+});
+
+let touchStartX = null;
+canvas.addEventListener('touchstart', (e) => {
+  touchStartX = e.touches[0].clientX;
+});
+canvas.addEventListener('touchend', (e) => {
+  if (touchStartX === null || !running) return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (Math.abs(dx) > 25) {
+    if (dx > 0) player.lane = Math.min(LANES - 1, player.lane + 1);
+    else player.lane = Math.max(0, player.lane - 1);
+  } else {
+    // tap: move toward tap side
+    const rect = canvas.getBoundingClientRect();
+    const tapX = e.changedTouches[0].clientX - rect.left;
+    if (tapX < W / 2) player.lane = Math.max(0, player.lane - 1);
+    else player.lane = Math.min(LANES - 1, player.lane + 1);
+  }
+  touchStartX = null;
+});
+
+// initial static draw
+drawRoad();
+player = new Player();
+player.draw();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+
+</script>
+</body>
+</html>
